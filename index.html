@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ミニアプリB</title>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      padding: 16px;
+      line-height: 1.6;
+    }
+    .ok {
+      color: #0a7f2e;
+      font-weight: bold;
+    }
+    .ng {
+      color: #b00020;
+      font-weight: bold;
+    }
+    pre {
+      background: #f5f5f5;
+      padding: 12px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+<body>
+  <h1>ミニアプリB</h1>
+
+  <p id="result">検証中...</p>
+
+  <h2>取得結果</h2>
+  <pre id="log">initializing...</pre>
+
+  <script>
+    // TODO: 書き換えてください
+    const APP_B_LIFF_ID = '2010324366-exFNWUPo';
+
+    const resultEl = document.getElementById('result');
+    const logEl = document.getElementById('log');
+
+    function log(value) {
+      logEl.textContent = JSON.stringify(value, null, 2);
+    }
+
+    function paramsToObject(searchParams) {
+      const obj = {};
+      for (const [key, value] of searchParams.entries()) {
+        obj[key] = value;
+      }
+      return obj;
+    }
+
+    function parseLiffState(liffState) {
+      if (!liffState) {
+        return null;
+      }
+
+      try {
+        // liff.state には、例として以下のような値が入る想定
+        // /?link_token=xxx&request_id=yyy
+        const parsed = new URL(liffState, location.origin);
+
+        return {
+          raw: liffState,
+          pathname: parsed.pathname,
+          search: parsed.search,
+          params: paramsToObject(parsed.searchParams)
+        };
+      } catch (error) {
+        return {
+          raw: liffState,
+          parseError: String(error)
+        };
+      }
+    }
+
+    function captureBeforeInit() {
+      const current = new URL(location.href);
+      const liffState = current.searchParams.get('liff.state');
+
+      const snapshot = {
+        href: location.href,
+        search: location.search,
+        params: paramsToObject(current.searchParams),
+        liffState,
+        parsedLiffState: parseLiffState(liffState)
+      };
+
+      // 1次リダイレクト時点の liff.state を保持
+      if (liffState) {
+        sessionStorage.setItem(
+          'app_b_before_init_snapshot',
+          JSON.stringify(snapshot)
+        );
+      }
+
+      return snapshot;
+    }
+
+    function getStoredBeforeInitSnapshot() {
+      try {
+        const raw = sessionStorage.getItem('app_b_before_init_snapshot');
+        return raw ? JSON.parse(raw) : null;
+      } catch (error) {
+        return null;
+      }
+    }
+
+    function detectParam(afterInitUrl, storedSnapshot, key) {
+      // 1. 2次リダイレクト後の最終URLから取得
+      const fromFinalUrl = afterInitUrl.searchParams.get(key);
+      if (fromFinalUrl) {
+        return {
+          value: fromFinalUrl,
+          source: 'final-url'
+        };
+      }
+
+      // 2. 1次リダイレクト時の liff.state から取得
+      const fromLiffState =
+        storedSnapshot &&
+        storedSnapshot.parsedLiffState &&
+        storedSnapshot.parsedLiffState.params
+          ? storedSnapshot.parsedLiffState.params[key]
+          : null;
+
+      if (fromLiffState) {
+        return {
+          value: fromLiffState,
+          source: 'liff.state'
+        };
+      }
+
+      return {
+        value: null,
+        source: 'not-found'
+      };
+    }
+
+    async function init() {
+      // liff.init() 前のURLを記録
+      const beforeInit = captureBeforeInit();
+
+      try {
+        await liff.init({ liffId: APP_B_LIFF_ID });
+
+        const afterInitUrl = new URL(location.href);
+        const storedBeforeInit = getStoredBeforeInitSnapshot();
+
+        const linkToken = detectParam(afterInitUrl, storedBeforeInit, 'link_token');
+        const requestId = detectParam(afterInitUrl, storedBeforeInit, 'request_id');
+        const from = detectParam(afterInitUrl, storedBeforeInit, 'from');
+        const valueWithSpace = detectParam(afterInitUrl, storedBeforeInit, 'value_with_space');
+        const valueWithSymbol = detectParam(afterInitUrl, storedBeforeInit, 'value_with_symbol');
+
+        const report = {
+          app: 'B',
+          result: linkToken.value ? 'OK' : 'NG',
+          detectedParams: {
+            link_token: linkToken,
+            request_id: requestId,
+            from,
+            value_with_space: valueWithSpace,
+            value_with_symbol: valueWithSymbol
+          },
+          beforeInitCurrentLoad: beforeInit,
+          storedBeforeInitSnapshot: storedBeforeInit,
+          afterInit: {
+            href: location.href,
+            search: location.search,
+            params: paramsToObject(afterInitUrl.searchParams)
+          },
+          liff: {
+            isInClient: liff.isInClient(),
+            isLoggedIn: liff.isLoggedIn(),
+            liffVersion: liff.getVersion(),
+            lineVersion: liff.getLineVersion ? liff.getLineVersion() : null
+          }
+        };
+
+        if (linkToken.value) {
+          resultEl.innerHTML = '<span class="ok">OK: link_token を取得できました。</span>';
+        } else {
+          resultEl.innerHTML = '<span class="ng">NG: link_token を取得できませんでした。</span>';
+        }
+
+        log(report);
+      } catch (error) {
+        resultEl.innerHTML = '<span class="ng">NG: liff.init に失敗しました。</span>';
+
+        log({
+          app: 'B',
+          message: 'liff.init failed',
+          error: String(error),
+          beforeInitCurrentLoad: beforeInit,
+          storedBeforeInitSnapshot: getStoredBeforeInitSnapshot(),
+          currentUrl: location.href
+        });
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
